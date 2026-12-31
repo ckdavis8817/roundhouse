@@ -1,0 +1,449 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Role {
+  PROVIDER
+  GROUP_LEAD
+  BILLER
+  ADMIN
+}
+
+enum Specialty {
+  HOSPITALIST
+  CARDIOLOGY
+  NEPHROLOGY
+  SURGERY
+  BEHAVIORAL_HEALTH
+}
+
+enum EncounterStatus {
+  ACTIVE
+  DISCHARGED
+}
+
+enum ChargeStatus {
+  DRAFT
+  SUBMITTED
+  FLAGGED_QUERY
+  VERIFIED
+  EXPORTED_TO_PMS
+}
+
+enum VisitType {
+  INITIAL
+  SUBSEQUENT
+  DISCHARGE
+  SAMEDAY
+}
+
+enum JobStatus {
+  PENDING
+  PROCESSING
+  NEEDS_REVIEW
+  DONE
+  FAILED
+}
+
+enum AssetKind {
+  STICKER
+  WRISTBAND
+  FACE_SHEET
+}
+
+enum CodeKind {
+  ICD10
+  CPT
+}
+
+enum LineSource {
+  AI
+  PROVIDER
+  COPY
+  AUDIT
+}
+
+enum SuggestionStatus {
+  OPEN
+  ACCEPTED
+  DISMISSED
+  RESOLVED
+}
+
+enum Severity {
+  BLOCK
+  WARN
+  REVENUE
+  INFO
+}
+
+enum QueryStatus {
+  OPEN
+  ANSWERED
+}
+
+model Practice {
+  id         String          @id @default(cuid())
+  name       String
+  npi        String
+  taxId      String
+  timezone   String          @default("America/New_York")
+  createdAt  DateTime        @default(now())
+  users      User[]
+  callGroups CallGroup[]
+  facilities Facility[]
+  patients   Patient[]
+  encounters Encounter[]
+  assets     FaceSheetAsset[]
+  charges    Charge[]
+  exports    ExportBatch[]
+}
+
+model CallGroup {
+  id         String   @id @default(cuid())
+  practiceId String
+  practice   Practice @relation(fields: [practiceId], references: [id])
+  name       String
+  members    User[]
+}
+
+model User {
+  id             String             @id @default(cuid())
+  practiceId     String
+  practice       Practice           @relation(fields: [practiceId], references: [id])
+  callGroupId    String?
+  callGroup      CallGroup?         @relation(fields: [callGroupId], references: [id])
+  email          String             @unique
+  name           String
+  credential     String?
+  role           Role
+  specialty      Specialty?
+  npi            String?
+  passwordHash   String
+  failedLogins   Int                @default(0)
+  lockedUntil    DateTime?
+  active         Boolean            @default(true)
+  createdAt      DateTime           @default(now())
+  sessions       Session[]
+  encounters     Encounter[]
+  charges        Charge[]
+  favorites      ProviderFavorite[]
+  assets         FaceSheetAsset[]
+  queriesAsked   BillerQuery[]      @relation("asked")
+  queriesFor     BillerQuery[]      @relation("for")
+  handoffsOut    Handoff[]          @relation("from")
+  handoffsIn     Handoff[]          @relation("to")
+  pushTargets    PushSubscription[]
+  exports        ExportBatch[]
+}
+
+model Session {
+  id         String   @id // sha256 of the cookie token, never the token itself
+  userId     String
+  user       User     @relation(fields: [userId], references: [id])
+  createdAt  DateTime @default(now())
+  lastSeenAt DateTime @default(now())
+  expiresAt  DateTime
+  revokedAt  DateTime?
+
+  @@index([userId])
+}
+
+model Facility {
+  id         String              @id @default(cuid())
+  practiceId String
+  practice   Practice            @relation(fields: [practiceId], references: [id])
+  name       String
+  shortName  String
+  aliases    String[]
+  npi        String
+  address    String
+  city       String
+  state      String
+  zip        String
+  mrns       PatientIdentifier[]
+  encounters Encounter[]
+  assets     FaceSheetAsset[]
+}
+
+model Patient {
+  id                  String              @id @default(cuid())
+  practiceId          String
+  practice            Practice            @relation(fields: [practiceId], references: [id])
+  firstName           String
+  lastName            String
+  nameKey             String // lowercase letters only, "last|first"
+  dob                 DateTime            @db.Date
+  gender              String?
+  allergies           String[]
+  primaryCarrier      String?
+  primarySubscriberId String?
+  primaryGroupId      String?
+  secondaryCarrier    String?
+  secondarySubscriberId String?
+  createdAt           DateTime            @default(now())
+  identifiers         PatientIdentifier[]
+  encounters          Encounter[]
+  assets              FaceSheetAsset[]
+
+  @@index([practiceId, nameKey, dob])
+  @@index([practiceId, dob])
+}
+
+/// MRNs are only unique inside one hospital, so they hang off the facility.
+model PatientIdentifier {
+  id         String   @id @default(cuid())
+  patientId  String
+  patient    Patient  @relation(fields: [patientId], references: [id])
+  facilityId String
+  facility   Facility @relation(fields: [facilityId], references: [id])
+  mrn        String
+
+  @@unique([facilityId, mrn])
+}
+
+model Encounter {
+  id             String           @id @default(cuid())
+  practiceId     String
+  practice       Practice         @relation(fields: [practiceId], references: [id])
+  patientId      String
+  patient        Patient          @relation(fields: [patientId], references: [id])
+  facilityId     String
+  facility       Facility         @relation(fields: [facilityId], references: [id])
+  attendingId    String // whose list the patient is on right now
+  attending      User             @relation(fields: [attendingId], references: [id])
+  room           String?
+  admitDate      DateTime         @db.Date
+  dischargedAt   DateTime?
+  status         EncounterStatus  @default(ACTIVE)
+  problems       Json             @default("[]") // [{code,label}]
+  createdAt      DateTime         @default(now())
+  charges        Charge[]
+  assets         FaceSheetAsset[]
+  handoffItems   HandoffItem[]
+
+  @@index([practiceId, status, attendingId])
+}
+
+model FaceSheetAsset {
+  id               String      @id @default(cuid())
+  clientKey        String      @unique // set on the phone; makes offline retries safe
+  practiceId       String
+  practice         Practice    @relation(fields: [practiceId], references: [id])
+  uploadedById     String
+  uploadedBy       User        @relation(fields: [uploadedById], references: [id])
+  facilityId       String?
+  facility         Facility?   @relation(fields: [facilityId], references: [id])
+  kind             AssetKind
+  status           JobStatus   @default(PENDING)
+  extracted        Json?
+  issue            String?
+  matchNote        String?
+  candidateId      String?
+  patientId        String?
+  patient          Patient?    @relation(fields: [patientId], references: [id])
+  encounterId      String?
+  encounter        Encounter?  @relation(fields: [encounterId], references: [id])
+  createdAt        DateTime    @default(now())
+  processedAt      DateTime?
+  pages            AssetPage[]
+
+  @@index([uploadedById, createdAt])
+}
+
+model AssetPage {
+  id        String         @id @default(cuid())
+  assetId   String
+  asset     FaceSheetAsset @relation(fields: [assetId], references: [id])
+  pageIndex Int
+  mime      String
+  cipher    Bytes // AES-256-GCM
+
+  @@unique([assetId, pageIndex])
+}
+
+model CodeDictionary {
+  code            String      @id
+  kind            CodeKind
+  label           String // our own plain-English wording, not AMA descriptors
+  synonyms        String[]
+  searchText      String
+  specialties     Specialty[]
+  family          String? // sibling codes a biller query can swap between
+  specificityHint String? // set when a more specific code usually exists
+  category        String?
+  feeCents        Int         @default(0) // illustrative; load your own schedule
+  globalDays      Int?
+  acuity          Int         @default(1) // 3 = most acute, orders diagnoses
+
+  @@index([searchText(ops: raw("gin_trgm_ops"))], type: Gin, map: "CodeDictionary_searchText_trgm")
+}
+
+model ProviderFavorite {
+  id     String @id @default(cuid())
+  userId String
+  user   User   @relation(fields: [userId], references: [id])
+  code   String
+
+  @@unique([userId, code])
+}
+
+model Charge {
+  id              String            @id @default(cuid())
+  practiceId      String
+  practice        Practice          @relation(fields: [practiceId], references: [id])
+  encounterId     String
+  encounter       Encounter         @relation(fields: [encounterId], references: [id])
+  providerId      String
+  provider        User              @relation(fields: [providerId], references: [id])
+  dos             DateTime          @db.Date
+  status          ChargeStatus      @default(DRAFT)
+  visitType       VisitType
+  transcript      String?
+  soap            Json?
+  facts           Json? // what the engine read out of the dictation, with quotes
+  scribeStatus    JobStatus?
+  scribeError     String?
+  aiEngine        String?
+  proposal        Json? // codes waiting for the provider to accept
+  copiedFromId    String?
+  evolvedAt       DateTime?
+  fromRadar       Boolean           @default(false)
+  startedAt       DateTime          @default(now())
+  submittedAt     DateTime?
+  verifiedAt      DateTime?
+  exportedAt      DateTime?
+  updatedAt       DateTime          @updatedAt
+  lines           ChargeLineItem[]
+  suggestions     AuditSuggestion[]
+  queries         BillerQuery[]
+  exportBatchId   String?
+  exportBatch     ExportBatch?      @relation(fields: [exportBatchId], references: [id])
+
+  @@unique([encounterId, providerId, dos])
+  @@index([practiceId, status, dos])
+}
+
+model ChargeLineItem {
+  id        String     @id @default(cuid())
+  chargeId  String
+  charge    Charge     @relation(fields: [chargeId], references: [id], onDelete: Cascade)
+  kind      CodeKind
+  code      String
+  label     String
+  modifiers String[]
+  units     Int        @default(1)
+  position  Int
+  feeCents  Int        @default(0)
+  source    LineSource
+  evidence  String?
+
+  @@unique([chargeId, code])
+}
+
+model AuditSuggestion {
+  id                String           @id @default(cuid())
+  chargeId          String
+  charge            Charge           @relation(fields: [chargeId], references: [id], onDelete: Cascade)
+  fingerprint       String
+  rule              String
+  severity          Severity
+  title             String
+  message           String
+  evidence          String[]
+  currentCode       String?
+  suggestedCode     String?
+  suggestedModifier String?
+  deltaCents        Int              @default(0)
+  status            SuggestionStatus @default(OPEN)
+  reason            String?
+  resolvedById      String?
+  resolvedAt        DateTime?
+  createdAt         DateTime         @default(now())
+
+  @@unique([chargeId, fingerprint])
+}
+
+model BillerQuery {
+  id         String      @id @default(cuid())
+  chargeId   String
+  charge     Charge      @relation(fields: [chargeId], references: [id])
+  askedById  String
+  askedBy    User        @relation("asked", fields: [askedById], references: [id])
+  providerId String
+  provider   User        @relation("for", fields: [providerId], references: [id])
+  code       String?
+  question   String
+  answer     String?
+  status     QueryStatus @default(OPEN)
+  createdAt  DateTime    @default(now())
+  answeredAt DateTime?
+
+  @@index([providerId, status])
+}
+
+model Handoff {
+  id         String        @id @default(cuid())
+  practiceId String
+  fromId     String
+  from       User          @relation("from", fields: [fromId], references: [id])
+  toId       String
+  to         User          @relation("to", fields: [toId], references: [id])
+  note       String?
+  createdAt  DateTime      @default(now())
+  returnedAt DateTime?
+  items      HandoffItem[]
+}
+
+model HandoffItem {
+  id          String    @id @default(cuid())
+  handoffId   String
+  handoff     Handoff   @relation(fields: [handoffId], references: [id])
+  encounterId String
+  encounter   Encounter @relation(fields: [encounterId], references: [id])
+  snapshot    Json // problems, allergies and last visit level at the moment of sign-out
+}
+
+model ExportBatch {
+  id          String   @id @default(cuid())
+  practiceId  String
+  practice    Practice @relation(fields: [practiceId], references: [id])
+  createdById String
+  createdBy   User     @relation(fields: [createdById], references: [id])
+  createdAt   DateTime @default(now())
+  charges     Charge[]
+}
+
+model PushSubscription {
+  id       String @id @default(cuid())
+  userId   String
+  user     User   @relation(fields: [userId], references: [id])
+  endpoint String @unique
+  p256dh   String
+  auth     String
+}
+
+/// Append-only. Database triggers fill seq, prevHash and hash, and refuse UPDATE, DELETE and TRUNCATE.
+model AuditLog {
+  id         String   @id @default(cuid())
+  seq        BigInt   @unique @default(0)
+  at         DateTime @default(now())
+  practiceId String?
+  userId     String?
+  role       String?
+  action     String
+  entity     String?
+  entityId   String?
+  detail     Json     @default("{}")
+  ip         String?
+  prevHash   String   @default("")
+  hash       String   @default("")
+
+  @@index([practiceId, seq])
+  @@index([entityId])
+}

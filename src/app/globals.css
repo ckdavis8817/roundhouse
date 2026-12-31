@@ -1,0 +1,29 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Archivo Variable", ui-sans-serif, system-ui, sans-serif;
+  --color-paper: #edf2ef;
+  --color-card: #ffffff;
+  --color-ink: #0f1f1a;
+  --color-ink-2: #4b5d56;
+  --color-line: #cbd7d1;
+  /* Green means billed. Orange means money still on the table. Nothing else uses them. */
+  --color-go: #00694f;
+  --color-go-soft: #d7ece4;
+  --color-leak: #ff6a1a;
+  --color-leak-soft: #ffe7d8;
+  --color-stop: #b3231a;
+  --color-stop-soft: #fbe3e0;
+}
+
+@layer base {
+  * { border-color: var(--color-line); }
+  html { -webkit-text-size-adjust: 100%; }
+  body { @apply bg-paper text-ink font-sans antialiased; }
+  button, a, label, summary { -webkit-tap-highlight-color: transparent; }
+  button:not(:disabled), [role="button"], summary { cursor: pointer; }
+  :focus-visible { outline: 3px solid var(--color-go); outline-offset: 2px; }
+  input, textarea, select { font-size: 16px; } /* Anything smaller makes iPhones zoom in. */
+  h1, h2, h3 { font-stretch: 108%; letter-spacing: -0.015em; text-wrap: balance; }
+}
+@media (prefers-reduced-motion: reduce) { *, ::before, ::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; } }
