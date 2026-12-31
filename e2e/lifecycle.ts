@@ -218,7 +218,9 @@ try {
   await step("verified charges export as one batch in CSV, HL7 and 837P JSON", async () => {
     shotOn = desk; await desk.goto(`${ORIGIN}/billing`); await desk.getByRole("button", { name: "Ferris, Joan" }).first().click(); await desk.getByText("40 minutes, documented in the note").waitFor(); await desk.getByRole("button", { name: "Verify, next" }).click();
     await until("verified", async () => (await chargeFor(MRN.ferris)).status === "VERIFIED");
-    await desk.goto(`${ORIGIN}/billing`); await desk.getByRole("button", { name: /Verified/ }).click(); await desk.getByRole("button", { name: /Export all/ }).click();
+    await desk.goto(`${ORIGIN}/billing`); await desk.getByRole("button", { name: /Verified/ }).click(); // A slow list must not leave last time's batch sitting where the new one belongs.
+    await desk.route("**/api/exports", async (r) => { if (r.request().method() === "GET") await new Promise((ok) => setTimeout(ok, 800)); await r.continue(); });
+    await desk.getByRole("button", { name: /Export all/ }).click();
     const batch = desk.getByTestId("batch").first(); await batch.waitFor(); await shot(desk, "15-export");
     const files: Record<string, string> = {};
     for (const [f, label] of [["csv", "CSV"], ["hl7", "HL7 DFT"], ["json", "837P JSON"]]) { const [d] = await Promise.all([desk.waitForEvent("download"), batch.getByRole("button", { name: label }).click()]); const s = await d.createReadStream(); let t = ""; for await (const c of s) t += c; files[f] = t; must(d.suggestedFilename().endsWith(`.${f}`), "file name"); }

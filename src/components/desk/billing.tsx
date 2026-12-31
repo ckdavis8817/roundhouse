@@ -22,12 +22,14 @@ export function Billing() {
     catch (e) { if (e instanceof HttpError && e.status === 401) location.replace("/login"); else if (mine === turn.current) setErr("Lost the connection. Trying again."); }
   }, [stage]);
   useEffect(() => { setData((d) => d && { ...d, rows: [] }); void load(); const t = setInterval(() => { if (!document.hidden) void load(true); }, 5000); return () => clearInterval(t); }, [load]);
-  const loadBatches = useCallback(() => void api<BatchRow[]>("/api/exports").then(setBatches, () => {}), []);
-  useEffect(loadBatches, [loadBatches]);
+  const loadBatches = useCallback(() => api<BatchRow[]>("/api/exports").then(setBatches), []);
+  useEffect(() => { if (stage === "EXPORTED_TO_PMS") loadBatches().catch(() => setErr("Couldn't load your exports. Refresh to try again.")); }, [stage, loadBatches]);
 
   async function exportAll() {
     setBusy(true);
-    try { const b = await api<{ id: string; count: number }>("/api/exports", { json: {} }); setFresh(b.id); setDone(`${b.count} charge${b.count > 1 ? "s" : ""} exported. Pick a file format.`); setStage("EXPORTED_TO_PMS"); loadBatches(); await load(); }
+    try { const b = await api<{ id: string; count: number }>("/api/exports", { json: {} });
+      // Show the new batch only once it is in the list, so nobody downloads the previous one by mistake.
+      setBatches([]); await loadBatches(); setFresh(b.id); setDone(`${b.count} charge${b.count > 1 ? "s" : ""} exported. Pick a file format.`); setStage("EXPORTED_TO_PMS"); }
     catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
   }
   /** Work straight down the queue without coming back to the list. */
